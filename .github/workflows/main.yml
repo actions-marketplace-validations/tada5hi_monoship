@@ -16,7 +16,7 @@ permissions:
     pull-requests: write
 
 env:
-    PRIMARY_NODE_VERSION: 24
+    PRIMARY_NODE_VERSION: 26
 
 jobs:
     install:
@@ -66,9 +66,13 @@ jobs:
               uses: ./.github/actions/build
 
     tests:
-        name: Test Packages
+        name: Test Packages (Node.js ${{ matrix.node-version }})
         needs: [build]
         runs-on: ubuntu-latest
+        strategy:
+            fail-fast: false
+            matrix:
+                node-version: [22, 24, 26]
         steps:
             -   name: Checkout
                 uses: actions/checkout@v6
@@ -81,6 +85,18 @@ jobs:
             -   name: Build
                 uses: ./.github/actions/build
 
+            # devEngines pins the tooling to Node 24.15+ or 26, so install and
+            # build run on the primary version and only the tests switch.
+            -   name: Use Node.js ${{ matrix.node-version }}
+                uses: actions/setup-node@v6
+                with:
+                    node-version: ${{ matrix.node-version }}
+                    check-latest: true
+
+            # Call vitest directly: npm checks devEngines and would refuse Node 22.
             -   name: Run tests
+                env:
+                    NODE_ENV: test
                 run: |
-                    npm run test
+                    node --version
+                    ./node_modules/.bin/vitest run --config test/vitest.config.ts

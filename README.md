@@ -24,6 +24,8 @@
     ·
     <a href="#authentication">Authentication</a>
     ·
+    <a href="#trusted-publishing-setup">Trust</a>
+    ·
     <a href="#github-action">GitHub Action</a>
     ·
     <a href="#programmatic-api">API</a>
@@ -173,6 +175,65 @@ When running in GitHub Actions with [trusted publishers](https://docs.npmjs.com/
 
 If OIDC token exchange fails for a package, it falls back to `NODE_AUTH_TOKEN` automatically via the chain provider.
 
+## Trusted publishing setup
+
+npm only lets you configure a trusted publisher on a package that already exists, and each configuration
+needs 2FA. For a release that introduces new workspace packages, `monoship trust` does both steps for you:
+
+```bash
+npx monoship trust --dryRun   # show the plan
+npx monoship trust            # stage placeholders and configure trust
+```
+
+For every publishable workspace package the registry does not know yet, it stages a placeholder
+(npm creates the package with the version `0.0.0-stage`) and then runs `npm trust github` for it.
+For packages that already exist, monoship checks who published the `latest` version, which costs no approval:
+
+- published through trusted publishing (GitHub Actions OIDC): trust is set up, the package is skipped. This
+  does not check which repository or workflow published it; when you move a package to another repository
+  or workflow, name it with `--package`;
+- published with a token: trust is configured for it.
+
+A package whose only version is the `0.0.0-stage` placeholder is skipped, so a rerun does not ask for
+another approval or create a duplicate config. `--package <name>` forces trust for any existing package.
+
+Requirements:
+
+- **npm** >= 11.15.0
+- macOS or Linux. Windows is not supported for `trust` in this release.
+- `npm login` on registry.npmjs.org with 2FA enabled (also required for `--dryRun`)
+- A GitHub repository and a release workflow file (both are detected, see the options)
+
+Each trust configuration needs one approval in the browser. monoship prints the approval URL, opens it, and
+continues once you approve. It never reads or stores your npm token.
+
+### Trust Options
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `--registry <registry>` | `string` | `https://registry.npmjs.org/` | Registry URL. Only registry.npmjs.org is supported. |
+| `--root <root>` | `string` | `process.cwd()` | Directory where the root `package.json` is located. |
+| `--rootPackage` | `boolean` | `true` | Also consider the root package. |
+| `--repository <repository>` | `string` | Git `origin` remote | GitHub repository as `owner/repo`. |
+| `--workflow <workflow>` | `string` | Detected | Release workflow file name, for example `release.yml`. Detected from the workflows that use monoship. |
+| `--environment <environment>` | `string` | none | GitHub environment name to bind the trust to. |
+| `--package <name>` | `string` | none | Configure trust for this existing package, even when it looks configured already. Repeatable. |
+| `--dryRun` | `boolean` | `false` | Show what would be done without changing anything. |
+
+### Things to know
+
+- **Run it right before merging the release PR.** New trust configs expire unless a release publishes within
+  48 hours, and monoship prints the deadline when it finishes.
+- **Reruns before the next release create duplicates.** monoship does not list existing trust configs,
+  because that costs an extra approval per package. Until a release publishes through OIDC, a package
+  still looks token-published, so a second run (or `--package <name>`) adds another config. Duplicates work,
+  but npm allows at most 10 trusted publishers per package, so delete them in the package settings on
+  npmjs.com.
+- **Never reject the staged placeholder.** Rejecting the `0.0.0-stage` stub on npmjs.com deletes the package
+  again, and trust can no longer be configured on it.
+- The command exits with `1` when a package failed, or when its placeholder was staged but trust could not be
+  configured. Retry a package with `monoship trust --package <name>`; monoship prints this hint for each one.
+
 ## GitHub Action
 
 monoship is also available as a GitHub Action:
@@ -199,7 +260,7 @@ Or with OIDC trusted publishing (no token needed):
 | `tag` | No | Auto-detected | Dist-tag to publish under. Overrides the prerelease identifier auto-detected from `version`. Stable versions default to `latest`. |
 | `fix-latest` | No | `true` | Repoint the `latest` dist-tag to the newly published version when it trails behind an older prerelease. |
 | `dry-run` | No | `false` | Show what would be published without actually publishing. |
-| `node-version` | No | `24` | Node.js version to set up. Set to an empty string to use the existing installation. |
+| `node-version` | No | `26` | Node.js version to set up. Set to an empty string to use the existing installation. |
 
 ## Programmatic API
 
@@ -216,6 +277,19 @@ const packages = await publish({
 ```
 
 The `publish()` function returns an array of `Package` objects for each successfully published package.
+
+Trusted publishing setup is available as `trust()` with `TrustOptions`. It returns a `TrustReport`:
+
+```typescript
+import { trust } from 'monoship';
+
+const report = await trust({
+    cwd: '/path/to/monorepo',
+    repository: 'owner/repo',
+    workflow: 'release.yml',
+    dryRun: true,
+});
+```
 
 ### Options
 

@@ -45,6 +45,8 @@ interface IRegistryClient {
 
 Adapters: `HapicRegistryClient` (hapic HTTP), `MemoryRegistryClient` (in-memory store)
 
+`HapicRegistryClient` bounds every request, including reading the response body, with a timeout (`timeout` constructor option, default 300000 ms (5 minutes) from `REGISTRY_TIMEOUT` in `src/constants.ts`). A timed-out request throws `RegistryError` with status 504, never the 404 that means "not published", and is not retried.
+
 `putDistTag` issues `PUT <registry>/-/package/<name>/dist-tags/<tag>` with the version as JSON-encoded string body — the endpoint `npm dist-tag add` uses. `MemoryRegistryClient` records calls in its public `distTags` array and updates the stored packument.
 
 ### IPackagePublisher (`core/publisher/types.ts`)
@@ -92,6 +94,12 @@ interface ILogger {
 ```
 
 Adapters: `ConsolaLogger` (wraps consola), `NoopLogger` (silent)
+
+### INpmCli (`core/npm-cli/types.ts`)
+
+Used only by `trust()` (`monoship trust`). Wraps `npm stage publish` and `npm trust github`. Adapters: `NodeNpmCli` (shells out to npm), `MemoryNpmCli` (tests). Details and invariants: [topics/trust.md](topics/trust.md).
+
+Invariants: never `npm stage reject` the placeholder, and never call `npm trust list`. Both are explained in the topic file.
 
 ## Dependency Injection
 

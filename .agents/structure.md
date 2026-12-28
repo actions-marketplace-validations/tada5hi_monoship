@@ -12,6 +12,14 @@ monoship/
 │   ├── module.ts                       # Core publish() orchestration function
 │   ├── package.ts                      # Package publish logic (accepts port interfaces)
 │   ├── package-dependency.ts           # workspace: protocol dependency resolution
+│   ├── workspace.ts                    # Workspace discovery shared by publish and trust
+│   ├── trust/                          # `monoship trust` orchestration (see topics/trust.md)
+│   │   ├── module.ts                   # trust() orchestrator
+│   │   ├── repository.ts               # GitHub repository parsing
+│   │   ├── workflow.ts                 # Release workflow detection
+│   │   ├── stub.ts                     # Placeholder package stub
+│   │   ├── error.ts                    # TrustError
+│   │   └── types.ts
 │   ├── constants.ts                    # Registry URL constants
 │   ├── types.ts                        # PublishOptions type (references port interfaces)
 │   ├── core/                           # Hexagonal architecture: ports & adapters
@@ -35,6 +43,12 @@ monoship/
 │   │   │   ├── npm.ts                  # Fallback adapter (libnpmpack + libnpmpublish)
 │   │   │   ├── resolve.ts              # Factory: detects npm CLI version, picks adapter
 │   │   │   ├── memory.ts              # Fake adapter (records calls)
+│   │   │   └── index.ts
+│   │   ├── npm-cli/                    # npm CLI port (trust setup)
+│   │   │   ├── types.ts                # INpmCli interface
+│   │   │   ├── error.ts                # NpmCliError
+│   │   │   ├── node.ts                 # Real adapter (shells out to npm)
+│   │   │   ├── memory.ts              # Fake adapter
 │   │   │   └── index.ts
 │   │   ├── token-provider/             # Authentication port
 │   │   │   ├── types.ts                # ITokenProvider interface
@@ -60,10 +74,17 @@ monoship/
 │   │   ├── package.spec.ts             # Package logic tests
 │   │   ├── package-dependency.spec.ts  # Workspace dep resolution tests
 │   │   ├── npm-cli-publisher.spec.ts   # NpmCliPublisher tests
+│   │   ├── hapic-registry-client.spec.ts # HapicRegistryClient tests
 │   │   ├── resolve-publisher.spec.ts   # Publisher resolution tests
 │   │   ├── oidc-token-provider.spec.ts # OIDC flow tests
 │   │   ├── chain-token-provider.spec.ts # Chain fallback tests
-│   │   └── token-provider.spec.ts      # Static/Env/Memory provider tests
+│   │   ├── token-provider.spec.ts      # Static/Env/Memory provider tests
+│   │   ├── utils.spec.ts               # Duck-type helper tests
+│   │   ├── workspace.spec.ts           # Workspace discovery tests
+│   │   ├── npm-cli.spec.ts             # NodeNpmCli command tests
+│   │   ├── npm-cli-otp.spec.ts         # NodeNpmCli OTP and approval tests
+│   │   ├── trust-helpers.spec.ts       # Trust helper tests
+│   │   └── trust.spec.ts               # trust() orchestration tests
 │   ├── data/                           # Fixture data (mock monorepo)
 │   │   ├── package.json
 │   │   └── packages/
@@ -88,7 +109,7 @@ monoship/
 │   └── conventions.md                  # Code style & workflow rules
 ├── package.json
 ├── tsconfig.json
-├── rollup.config.mjs                   # Rollup bundler config
+├── tsdown.config.ts                    # Bundler configuration
 ├── eslint.config.js                    # ESLint flat config
 ├── commitlint.config.cjs              # Conventional commit enforcement
 ├── .editorconfig
@@ -107,6 +128,8 @@ monoship/
 | `package-dependency.ts`| Pure logic: rewrites `workspace:` protocol deps to concrete versions |
 | `constants.ts`         | Default registry URLs                                                |
 | `types.ts`             | `PublishOptions` type (references all port interfaces)               |
+| `trust/`               | `trust()`: stages placeholders and configures trusted publishing |
+| `workspace.ts`         | `readWorkspace()`: workspace discovery shared by publish and trust |
 | `core/`                | Hexagonal port interfaces and their adapter implementations          |
 | `core/error.ts`        | `BaseError` base class with `code` and `statusCode`                  |
 | `utils/`               | `isObject()` and `isError()` duck-type helpers                       |
@@ -121,6 +144,7 @@ Each folder under `src/core/` contains a port interface (`types.ts`), one or mor
 | `registry-client/` | `IRegistryClient` | getPackument, putDistTag, Packument, RegistryError |
 | `publisher/`     | `IPackagePublisher` | publish (returns boolean), PublishError |
 | `token-provider/`| `ITokenProvider`    | getToken(packageName, registry) |
+| `npm-cli/`       | `INpmCli`           | version, whoami, view, stagePublish, trustGithub |
 | `logger/`        | `ILogger`           | info, success, warn, error   |
 | `package/`       | (domain types only) | PackageJson, Package         |
 

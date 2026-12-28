@@ -7,18 +7,16 @@
 
 import path from 'node:path';
 import {
-    EnvTokenProvider, 
+    EnvTokenProvider,
     HapicRegistryClient,
-    MemoryTokenProvider, 
-    NodeFileSystem, 
-    NoopLogger, 
+    MemoryTokenProvider,
+    NodeFileSystem,
+    NoopLogger,
     resolvePublisher,
 } from './core/index.ts';
 import type {
-    IFileSystem, 
-    ITokenProvider, 
-    Package, 
-    PackageJson,
+    ITokenProvider,
+    Package,
 } from './core/index.ts';
 import { REGISTRY_URL } from './constants.ts';
 import {
@@ -28,7 +26,7 @@ import {
     publishPackage,
 } from './package.ts';
 import { isError } from './utils/index.ts';
-import { updatePackagesDependencies } from './package-dependency.ts';
+import { readWorkspace } from './workspace.ts';
 import type { PublishOptions } from './types.ts';
 
 function resolveTokenProvider(options: PublishOptions): ITokenProvider {
@@ -43,37 +41,6 @@ function resolveTokenProvider(options: PublishOptions): ITokenProvider {
     return new EnvTokenProvider();
 }
 
-async function readWorkspacePackages(
-    workspace: string[],
-    cwd: string,
-    fileSystem: IFileSystem,
-): Promise<Package[]> {
-    const directories = await fileSystem.glob(workspace, {
-        cwd,
-        ignore: ['node_modules/**'],
-    });
-
-    const pkgs: Package[] = [];
-
-    for (const directory of directories) {
-        try {
-            const raw = await fileSystem.readFile(
-                path.posix.join(directory, 'package.json'),
-            );
-            const content: PackageJson = JSON.parse(raw);
-
-            pkgs.push({
-                path: directory,
-                content,
-            });
-        } catch {
-            // leave this unhandled.
-        }
-    }
-
-    return pkgs;
-}
-
 export async function publish(options: PublishOptions = {}): Promise<Package[]> {
     const cwd = options.cwd || process.cwd();
     const registry = options.registry || REGISTRY_URL;
@@ -86,37 +53,14 @@ export async function publish(options: PublishOptions = {}): Promise<Package[]> 
     const tokenProvider = resolveTokenProvider(options);
     const logger = options.logger ?? new NoopLogger();
 
-    const raw = await fileSystem.readFile(path.posix.join(cwd, 'package.json'));
-    let pkg: PackageJson;
-    try {
-        pkg = JSON.parse(raw);
-    } catch {
-        throw new Error(`Invalid JSON in package.json at ${path.posix.join(cwd, 'package.json')}`);
-    }
-
-    const packages: Package[] = [];
-
-    if (
-        !Array.isArray(pkg.workspaces) &&
-        !rootPackage
-    ) {
-        return [];
-    }
-
-    if (rootPackage) {
-        packages.push({
-            path: cwd,
-            content: pkg,
-        });
-    }
-
-    if (Array.isArray(pkg.workspaces)) {
-        packages.push(...await readWorkspacePackages(pkg.workspaces, cwd, fileSystem));
-    }
-
-    updatePackagesDependencies(packages);
+    const packages = await readWorkspace({
+        cwd,
+        rootPackage,
+        fileSystem,
+    });
 
     const unpublishedPackages: Array<{ pkg: Package; token?: string }> = [];
+
     for (const p of packages) {
         if (!isPackagePublishable(p)) {
             continue;
@@ -124,11 +68,13 @@ export async function publish(options: PublishOptions = {}): Promise<Package[]> 
 
         if (p.valid === false) {
             logger.warn(`Skipping ${p.content.name}: unresolved workspace dependencies`);
+
             continue;
         }
 
         const token = await tokenProvider.getToken(p.content.name, registry);
         const published = await isPackagePublished(p, registryClient, { registry, token });
+
         if (published) {
             continue;
         }
@@ -141,7 +87,9 @@ export async function publish(options: PublishOptions = {}): Promise<Package[]> 
                 );
             } catch (e) {
                 const message = isError(e) ? e.message : String(e);
+
                 logger.warn(`Failed to write package.json for ${p.content.name}: ${message}`);
+
                 continue;
             }
         }
@@ -167,11 +115,13 @@ export async function publish(options: PublishOptions = {}): Promise<Package[]> 
         if (p.published && fixLatest) {
             try {
                 const corrected = await correctLatestDistTag(p, registryClient, { registry, token });
+
                 if (corrected) {
                     logger.info(`Repointed latest dist-tag of ${p.content.name} to ${p.content.version}`);
                 }
             } catch (e) {
                 const message = isError(e) ? e.message : String(e);
+
                 logger.warn(`Failed to correct latest dist-tag for ${p.content.name}: ${message}`);
             }
         }
